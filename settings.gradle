@@ -1,2 +1,2 @@
-rootProject.name = "YouTubeAdBlock"
+rootProject.name = "YouTubeBackgroundPlayer"
 include ':app'
