@@ -2,10 +2,11 @@ package com.dev.ytadblock;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -17,7 +18,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.net.Uri;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -109,8 +109,6 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        // Notification controls are native user actions, not gestures inside the
-        // WebView. Allow the video element to honor those play requests.
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -147,7 +145,7 @@ public class MainActivity extends Activity {
         ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
                 .hideSoftInputFromWindow(searchField.getWindowToken(), 0);
         searchField.clearFocus();
-        webView.loadUrl("https://m.youtube.com/results?search_query=" + android.net.Uri.encode(query));
+        webView.loadUrl("https://m.youtube.com/results?search_query=" + Uri.encode(query));
     }
 
     private void installPlaybackObserver() {
@@ -155,26 +153,51 @@ public class MainActivity extends Activity {
                 "(function(){"
                         + "if(window.__backgroundPlayerObserver)return;"
                         + "window.__backgroundPlayerObserver=true;"
-                        + "function report(){"
-                        + "var video=document.querySelector('video');"
-                        + "if(!video){try{AndroidPlaybackBridge.onPlaybackChanged('YouTube','YouTube',false);}catch(e){}return;}"
-                        + "var heading=document.querySelector('h1');"
-                        + "var title=(heading&&heading.innerText)||document.title.replace(/\\s*-\\s*YouTube$/,'');"
-                        + "var artistNode=document.querySelector('#owner #channel-name a, ytd-channel-name a');"
-                        + "var artist=artistNode?artistNode.innerText:'YouTube';"
-                        + "try{AndroidPlaybackBridge.onPlaybackChanged(title,artist,!video.paused&&!video.ended);}catch(e){}"
+                        + "function getVideo(){"
+                        + "var videos=Array.from(document.querySelectorAll('video'));"
+                        + "return videos.find(function(v){return !v.ended && (v.readyState>0 || !v.paused);}) || videos[0] || null;"
                         + "}"
+                        + "function getMeta(){"
+                        + "var heading=document.querySelector('h1, .slim-video-information-title, h2');"
+                        + "var title=(heading&&heading.innerText&&heading.innerText.trim())||document.title.replace(/\\s*-\\s*YouTube$/,'').trim()||'YouTube';"
+                        + "var artistNode=document.querySelector('ytm-slim-owner-renderer .owner-channel-name, #owner #channel-name a, ytd-channel-name a, a[href*=\"/@\"]');"
+                        + "var artist=(artistNode&&artistNode.innerText&&artistNode.innerText.trim())||'YouTube';"
+                        + "return {title:title,artist:artist};"
+                        + "}"
+                        + "function report(){"
+                        + "var video=getVideo();"
+                        + "var meta=getMeta();"
+                        + "if(!video){try{AndroidPlaybackBridge.onPlaybackChanged(meta.title,meta.artist,false);}catch(e){}return;}"
+                        + "try{AndroidPlaybackBridge.onPlaybackChanged(meta.title,meta.artist,!video.paused&&!video.ended);}catch(e){}"
+                        + "}"
+                        + "document.addEventListener('visibilitychange',function(){"
+                        + "if(document.hidden){"
+                        + "var v=getVideo();"
+                        + "if(v && !window.__manualPaused){"
+                        + "setTimeout(function(){if(v.paused && !window.__manualPaused){v.play().catch(function(){});report();}},150);"
+                        + "}"
+                        + "}"
+                        + "report();"
+                        + "},true);"
                         + "window.__backgroundPlayerCommand=function(command){"
-                        + "var video=document.querySelector('video');"
+                        + "var video=getVideo();"
                         + "if(!video){try{AndroidPlaybackBridge.onPlaybackCommandResult(command,false);}catch(e){}return;}"
-                        + "if(command==='pause'){video.pause();report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}return;}"
+                        + "if(command==='pause'){"
+                        + "window.__manualPaused=true;"
+                        + "video.pause();"
+                        + "report();"
+                        + "try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}"
+                        + "return;"
+                        + "}"
+                        + "window.__manualPaused=false;"
+                        + "video.muted=false;"
                         + "var result=video.play();"
                         + "if(result&&typeof result.then==='function'){"
-                        + "result.then(function(){report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}})"
-                        + ".catch(function(){report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,false);}catch(e){}});"
-                        + "}else{report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,!video.paused);}catch(e){}}"
+                        + "result.then(function(){setTimeout(report,100);try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}})"
+                        + ".catch(function(){setTimeout(report,200);try{AndroidPlaybackBridge.onPlaybackCommandResult(command,false);}catch(e){}});"
+                        + "}else{setTimeout(report,100);try{AndroidPlaybackBridge.onPlaybackCommandResult(command,!video.paused);}catch(e){}}"
                         + "};"
-                        + "document.addEventListener('play',report,true);"
+                        + "document.addEventListener('play',function(){window.__manualPaused=false;report();},true);"
                         + "document.addEventListener('pause',report,true);"
                         + "setInterval(report,1500);"
                         + "})();";
@@ -191,7 +214,6 @@ public class MainActivity extends Activity {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
             } catch (android.content.ActivityNotFoundException ignored) {
-                // There may be no browser installed to handle the external link.
             }
         }
         return true;
@@ -216,8 +238,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        // Keep the WebView active when the screen locks; the foreground media
-        // service supplies the Android media notification while it is playing.
         super.onPause();
     }
 
@@ -306,9 +326,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void onPlaybackCommandResult(String command, boolean succeeded) {
             runOnUiThread(() -> {
-                // Do not mark the notification as playing until WebView confirms
-                // that the page actually accepted the play request.
-                lastPlaying = succeeded && "play".equals(command);
+                if ("pause".equals(command) && succeeded) {
+                    lastPlaying = false;
+                } else if ("play".equals(command) && succeeded) {
+                    lastPlaying = true;
+                    serviceStarted = true;
+                }
                 if (serviceStarted) {
                     BackgroundPlaybackService.publishState(
                             MainActivity.this, lastTitle, lastArtist, lastPlaying);
