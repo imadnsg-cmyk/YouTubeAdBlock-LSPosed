@@ -54,8 +54,6 @@ public class BackgroundPlaybackService extends Service {
             @Override
             public void onPlay() {
                 MainActivity.sendPlaybackCommand("play");
-                playing = true;
-                updateSessionAndNotification();
             }
 
             @Override
@@ -81,8 +79,6 @@ public class BackgroundPlaybackService extends Service {
             updateSessionAndNotification();
         } else if (ACTION_PLAY.equals(action)) {
             MainActivity.sendPlaybackCommand("play");
-            playing = true;
-            updateSessionAndNotification();
         } else if (ACTION_PAUSE.equals(action)) {
             MainActivity.sendPlaybackCommand("pause");
             playing = false;

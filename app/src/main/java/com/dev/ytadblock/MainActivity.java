@@ -109,7 +109,9 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(true);
+        // Notification controls are native user actions, not gestures inside the
+        // WebView. Allow the video element to honor those play requests.
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -162,6 +164,16 @@ public class MainActivity extends Activity {
                         + "var artist=artistNode?artistNode.innerText:'YouTube';"
                         + "try{AndroidPlaybackBridge.onPlaybackChanged(title,artist,!video.paused&&!video.ended);}catch(e){}"
                         + "}"
+                        + "window.__backgroundPlayerCommand=function(command){"
+                        + "var video=document.querySelector('video');"
+                        + "if(!video){try{AndroidPlaybackBridge.onPlaybackCommandResult(command,false);}catch(e){}return;}"
+                        + "if(command==='pause'){video.pause();report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}return;}"
+                        + "var result=video.play();"
+                        + "if(result&&typeof result.then==='function'){"
+                        + "result.then(function(){report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,true);}catch(e){}})"
+                        + ".catch(function(){report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,false);}catch(e){}});"
+                        + "}else{report();try{AndroidPlaybackBridge.onPlaybackCommandResult(command,!video.paused);}catch(e){}}"
+                        + "};"
                         + "document.addEventListener('play',report,true);"
                         + "document.addEventListener('pause',report,true);"
                         + "setInterval(report,1500);"
@@ -250,10 +262,17 @@ public class MainActivity extends Activity {
 
         activity.runOnUiThread(() -> {
             if (activity.webView == null) return;
-            String action = "play".equals(command) ? "video.play()" : "video.pause()";
+            String safeCommand = "play".equals(command) ? "play" : "pause";
             activity.webView.evaluateJavascript(
-                    "(function(){var video=document.querySelector('video');"
-                            + "if(video){try{" + action + "}catch(e){}}})();",
+                    "(function(){"
+                            + "try{"
+                            + "if(window.__backgroundPlayerCommand){"
+                            + "window.__backgroundPlayerCommand('" + safeCommand + "');"
+                            + "}else{AndroidPlaybackBridge.onPlaybackCommandResult('"
+                            + safeCommand + "',false);}"
+                            + "}catch(e){try{AndroidPlaybackBridge.onPlaybackCommandResult('"
+                            + safeCommand + "',false);}catch(ignore){}}"
+                            + "})();",
                     null);
         });
     }
@@ -280,6 +299,19 @@ public class MainActivity extends Activity {
                 if (serviceStarted) {
                     BackgroundPlaybackService.publishState(
                             MainActivity.this, safeTitle, safeArtist, playing);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onPlaybackCommandResult(String command, boolean succeeded) {
+            runOnUiThread(() -> {
+                // Do not mark the notification as playing until WebView confirms
+                // that the page actually accepted the play request.
+                lastPlaying = succeeded && "play".equals(command);
+                if (serviceStarted) {
+                    BackgroundPlaybackService.publishState(
+                            MainActivity.this, lastTitle, lastArtist, lastPlaying);
                 }
             });
         }
